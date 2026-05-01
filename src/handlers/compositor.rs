@@ -192,6 +192,8 @@ impl CompositorHandler for State {
                         })
                         .map(|(mapped, _)| mapped.window.clone());
 
+                    let open_next_to_parent = rules.open_next_to_parent == Some(true);
+
                     // The mapped pre-commit hook deals with dma-bufs on its own.
                     self.remove_default_dmabuf_pre_commit_hook(surface);
                     let hook = add_mapped_toplevel_pre_commit_hook(toplevel);
@@ -201,8 +203,34 @@ impl CompositorHandler for State {
                     };
                     let window = mapped.window.clone();
 
+                    // If no xdg parent but open-next-to-parent is set, walk the
+                    // process tree to find an ancestor window.
+                    let ppid_parent = if parent.is_none() && open_next_to_parent
+                    {
+                        crate::utils::get_credentials_for_surface(surface)
+                            .and_then(|creds| {
+                                let chain = crate::utils::get_ppid_chain(creds.pid);
+                                self.niri
+                                    .layout
+                                    .windows()
+                                    .find_map(|(_, win)| {
+                                        let win_pid = win.credentials()?.pid;
+                                        if chain.contains(&win_pid) {
+                                            Some(win.window.clone())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                            })
+                    } else {
+                        None
+                    };
+
                     let target = if let Some(p) = &parent {
                         // Open dialogs next to their parent window.
+                        AddWindowTarget::NextTo(p)
+                    } else if let Some(p) = &ppid_parent {
+                        // Open next to process-tree parent window.
                         AddWindowTarget::NextTo(p)
                     } else if let Some(id) = workspace_id {
                         AddWindowTarget::Workspace(id)

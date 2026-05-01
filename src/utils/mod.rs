@@ -490,6 +490,32 @@ pub fn get_credentials_for_client(dh: &DisplayHandle, client: &Client) -> Option
     client.get_credentials(dh).ok()
 }
 
+/// Walk the process tree upward via /proc/<pid>/stat.
+/// Returns ancestor PIDs from immediate parent to root (excluding pid 1).
+pub fn get_ppid_chain(pid: i32) -> Vec<i32> {
+    let mut chain = Vec::new();
+    let mut current = pid;
+    for _ in 0..64 {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{current}/stat")) else {
+            return chain;
+        };
+        // Format: "pid (comm) state ppid ..." — comm can contain ')'.
+        let Some(pos) = stat.rfind(')') else {
+            return chain;
+        };
+        let after_comm = &stat[pos + 2..];
+        let mut fields = after_comm.split_whitespace();
+        let _state = fields.next();
+        let ppid = match fields.next().and_then(|s| s.parse::<i32>().ok()) {
+            Some(ppid) if ppid > 1 => ppid,
+            _ => return chain,
+        };
+        chain.push(ppid);
+        current = ppid;
+    }
+    chain
+}
+
 pub fn ensure_min_max_size(mut x: i32, min_size: i32, max_size: i32) -> i32 {
     if max_size > 0 {
         x = min(x, max_size);
